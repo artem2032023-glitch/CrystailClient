@@ -458,8 +458,6 @@ jobs:
           }
           JAVA_EOF
 
-            - name: Crystal Client 0.2.0 Visual Update
-        run: |
           mkdir -p src/main/java/ru/crystal
 
           python3 << 'PYTHON'
