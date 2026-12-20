@@ -1854,13 +1854,13 @@ jobs:
               }
           }
           JAVA
-      - name: Compile Crystail
+      - name: Compile Crystal
         run: gradle build --stacktrace
 
-      - name: Upload Crystail Client
+      - name: Upload Crystal Client
         uses: actions/upload-artifact@v4
         with:
-           name: CrystalClient-0.2.0-1.20.1
+          name: CrystalClient-0.2.0-1.20.1
           path: |
             build/libs/*.jar
             !build/libs/*-sources.jar
