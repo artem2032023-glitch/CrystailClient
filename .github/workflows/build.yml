@@ -1852,13 +1852,899 @@ jobs:
               }
           }
           JAVA
-      - name: Compile Crystal
-        run: gradle build --stacktrace
+           - name: Crystal Client 0.2.1 Update
+        run: |
+          python3 << 'PYTHON'
+          from pathlib import Path
+
+          root = Path("src/main/java/ru/crystal")
+
+          props = Path("gradle.properties")
+          text = props.read_text()
+          text = text.replace(
+              "mod_version=0.2.0",
+              "mod_version=0.2.1"
+          )
+          props.write_text(text)
+
+          client = root / "CrystalClient.java"
+          text = client.read_text()
+          text = text.replace(
+              '"0.2.0"',
+              '"0.2.1"'
+          )
+          client.write_text(text)
+
+          screen = root / "CrystalScreen.java"
+          text = screen.read_text()
+          text = text.replace(
+              '"v0.2"',
+              '"v0.2.1"'
+          )
+          text = text.replace(
+              'status = CrystalSky.choose();',
+              'SkyPhotos.choose(this);'
+          )
+          screen.write_text(text)
+
+          config = root / "CrystalConfig.java"
+          text = config.read_text()
+
+          marker = "public static CrystalConfig load() {"
+
+          assert marker in text
+
+          text = text.replace(
+              marker,
+              marker + """
+                  try {
+                      Path oldConfig = FILE.resolveSibling(
+                          "crystail.json"
+                      );
+
+                      if (!Files.exists(FILE)
+                          && Files.isRegularFile(oldConfig)) {
+
+                          Files.createDirectories(
+                              FILE.getParent()
+                          );
+
+                          Files.copy(oldConfig, FILE);
+                      }
+
+                  } catch (Exception e) {
+                      System.err.println(
+                          "[Crystal] Cannot migrate old settings"
+                      );
+                  }
+              """
+          )
+
+          config.write_text(text)
+
+          sky = root / "CrystalSky.java"
+          text = sky.read_text()
+
+          start = text.index("public static String choose()")
+          end = text.index("private static int mix(", start)
+
+          text = text[:start] + text[end:]
+
+          start = text.index("public static void invalidate()")
+          end = text.index("private static int mix(", start)
+
+          text = text[:start] + """
+              private static int generation = 0;
+              private static int loading = -1;
+
+              public static void invalidate() {
+                  generation++;
+                  loaded = -1;
+                  loading = -1;
+              }
+
+          """ + text[end:]
+
+          start = text.index("private static boolean prepare()")
+          end = text.index("private static void vertex(", start)
+
+          text = text[:start] + """
+              private static boolean prepare() {
+
+                  int mode = CrystalClient.config.sky;
+
+                  if (mode <= 0 || mode > 6) {
+                      return false;
+                  }
+
+                  if (loaded == mode) {
+                      return true;
+                  }
+
+                  if (loading == mode) {
+                      return false;
+                  }
+
+                  loading = mode;
+
+                  final int requested = mode;
+                  final int ticket = ++generation;
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  java.util.concurrent.CompletableFuture
+                      .supplyAsync(() -> {
+
+                          try {
+                              BufferedImage image =
+                                  requested == 6
+                                  ? SkyPhotos.readImage(CUSTOM)
+                                  : generate(requested);
+
+                              if (image == null) {
+                                  throw new IllegalArgumentException(
+                                      "Cannot load sky image"
+                                  );
+                              }
+
+                              return SkyPhotos.toNative(image);
+
+                          } catch (Exception e) {
+                              throw new RuntimeException(e);
+                          }
+                      })
+                      .whenComplete((image, error) -> {
+
+                          mc.execute(() -> {
+
+                              if (ticket != generation
+                                  || CrystalClient.config.sky != requested) {
+
+                                  if (image != null) {
+                                      image.close();
+                                  }
+
+                                  if (ticket == generation) {
+                                      loading = -1;
+                                  }
+
+                                  return;
+                              }
+
+                              loading = -1;
+
+                              if (error != null || image == null) {
+
+                                  System.err.println(
+                                      "[Crystal] Sky loading failed"
+                                  );
+
+                                  CrystalClient.config.sky = 0;
+                                  CrystalClient.config.save();
+
+                                  return;
+                              }
+
+                              try {
+
+                                  mc.getTextureManager().register(
+                                      TEXTURE,
+                                      new DynamicTexture(image)
+                                  );
+
+                                  loaded = requested;
+
+                              } catch (Exception e) {
+
+                                  image.close();
+
+                                  CrystalClient.config.sky = 0;
+                                  CrystalClient.config.save();
+                              }
+                          });
+                      });
+
+                  return false;
+              }
+
+          """ + text[end:]
+
+          sky.write_text(text)
+
+          print("Crystal Client updated to 0.2.1")
+          PYTHON
+
+          cat > src/main/java/ru/crystal/SkyPhotos.java << 'JAVA'
+          package ru.crystal;
+
+          import com.mojang.blaze3d.platform.NativeImage;
+
+          import net.fabricmc.loader.api.FabricLoader;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.renderer.texture.DynamicTexture;
+
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.ResourceLocation;
+
+          import org.lwjgl.system.MemoryStack;
+          import org.lwjgl.util.tinyfd.TinyFileDialogs;
+
+          import javax.imageio.ImageIO;
+          import javax.imageio.ImageReader;
+          import javax.imageio.stream.ImageInputStream;
+
+          import java.awt.Graphics2D;
+          import java.awt.RenderingHints;
+          import java.awt.image.BufferedImage;
+
+          import java.io.IOException;
+
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.nio.file.StandardCopyOption;
+
+          import java.util.Iterator;
+          import java.util.Locale;
+          import java.util.concurrent.CompletableFuture;
+
+          public class SkyPhotos extends Screen {
+
+              private static final Path CONFIG =
+                  FabricLoader.getInstance()
+                      .getConfigDir();
+
+              private static final Path SKY =
+                  CONFIG.resolve("crystal-sky.png");
+
+              private static final ResourceLocation PREVIEW =
+                  new ResourceLocation(
+                      "crystal",
+                      "sky_preview"
+                  );
+
+              private static final long MAX_FILE =
+                  32L * 1024L * 1024L;
+
+              private static final int MAX_DIMENSION = 8192;
+
+              private static final long MAX_PIXELS =
+                  20_000_000L;
+
+              private final Screen parent;
+
+              private boolean ready = false;
+              private boolean saving = false;
+              private boolean textureRegistered = false;
+
+              private String status = "Loading image...";
+
+              private BufferedImage selectedImage;
+              private Button applyButton;
+
+              private SkyPhotos(Screen parent) {
+
+                  super(
+                      Component.literal(
+                          "Crystal - Custom Sky"
+                      )
+                  );
+
+                  this.parent = parent;
+              }
+
+              public static void choose(Screen parent) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  try {
+
+                      Path screenshots =
+                          mc.gameDirectory.toPath()
+                              .resolve("screenshots");
+
+                      Files.createDirectories(screenshots);
+
+                      String result;
+
+                      try (
+                          MemoryStack stack =
+                              MemoryStack.stackPush()
+                      ) {
+
+                          var filters = stack.pointers(
+                              stack.UTF8("*.png"),
+                              stack.UTF8("*.jpg"),
+                              stack.UTF8("*.jpeg")
+                          );
+
+                          result =
+                              TinyFileDialogs.tinyfd_openFileDialog(
+                                  "Crystal - Select Sky",
+                                  screenshots.toAbsolutePath()
+                                      .toString()
+                                      + java.io.File.separator,
+                                  filters,
+                                  "PNG and JPEG images",
+                                  false
+                              );
+                      }
+
+                      if (result == null) {
+                          return;
+                      }
+
+                      Path selected = Path.of(result);
+
+                      SkyPhotos preview = new SkyPhotos(parent);
+
+                      mc.setScreen(preview);
+
+                      preview.load(selected);
+
+                  } catch (Exception e) {
+
+                      System.err.println(
+                          "[Crystal] Cannot open image selector"
+                      );
+
+                      if (mc.player != null) {
+                          mc.player.displayClientMessage(
+                              Component.literal(
+                                  "Crystal: Cannot open image selector"
+                              ),
+                              true
+                          );
+                      }
+                  }
+              }
+
+              public static BufferedImage readImage(
+                  Path file
+              ) throws IOException {
+
+                  if (!Files.isRegularFile(file)) {
+                      throw new IOException(
+                          "Image not found"
+                      );
+                  }
+
+                  String filename =
+                      file.getFileName()
+                          .toString()
+                          .toLowerCase(Locale.ROOT);
+
+                  if (
+                      !filename.endsWith(".png")
+                      && !filename.endsWith(".jpg")
+                      && !filename.endsWith(".jpeg")
+                  ) {
+                      throw new IOException(
+                          "Only PNG or JPEG"
+                      );
+                  }
+
+                  long size = Files.size(file);
+
+                  if (size <= 0 || size > MAX_FILE) {
+                      throw new IOException(
+                          "Maximum size: 32 MB"
+                      );
+                  }
+
+                  try (
+                      ImageInputStream input =
+                          ImageIO.createImageInputStream(
+                              file.toFile()
+                          )
+                  ) {
+
+                      if (input == null) {
+                          throw new IOException(
+                              "Invalid image"
+                          );
+                      }
+
+                      Iterator<ImageReader> readers =
+                          ImageIO.getImageReaders(input);
+
+                      if (!readers.hasNext()) {
+                          throw new IOException(
+                              "Unsupported image"
+                          );
+                      }
+
+                      ImageReader reader = readers.next();
+
+                      try {
+
+                          String format =
+                              reader.getFormatName()
+                                  .toLowerCase(Locale.ROOT);
+
+                          if (
+                              !format.equals("jpeg")
+                              && !format.equals("jpg")
+                              && !format.equals("png")
+                          ) {
+                              throw new IOException(
+                                  "Only PNG or JPEG"
+                              );
+                          }
+
+                          reader.setInput(
+                              input,
+                              true,
+                              true
+                          );
+
+                          int width = reader.getWidth(0);
+                          int height = reader.getHeight(0);
+
+                          if (
+                              width <= 0
+                              || height <= 0
+                              || width > MAX_DIMENSION
+                              || height > MAX_DIMENSION
+                              || (long) width * height > MAX_PIXELS
+                          ) {
+                              throw new IOException(
+                                  "Image resolution too large"
+                              );
+                          }
+
+                          BufferedImage source =
+                              reader.read(0);
+
+                          if (source == null) {
+                              throw new IOException(
+                                  "Cannot decode image"
+                              );
+                          }
+
+                          BufferedImage resized =
+                              new BufferedImage(
+                                  2048,
+                                  1024,
+                                  BufferedImage.TYPE_INT_RGB
+                              );
+
+                          Graphics2D graphics =
+                              resized.createGraphics();
+
+                          try {
+
+                              graphics.setRenderingHint(
+                                  RenderingHints.KEY_INTERPOLATION,
+                                  RenderingHints
+                                      .VALUE_INTERPOLATION_BILINEAR
+                              );
+
+                              graphics.drawImage(
+                                  source,
+                                  0,
+                                  0,
+                                  2048,
+                                  1024,
+                                  null
+                              );
+
+                          } finally {
+
+                              graphics.dispose();
+                              source.flush();
+                          }
+
+                          return resized;
+
+                      } finally {
+
+                          reader.dispose();
+                      }
+                  }
+              }
+
+              public static NativeImage toNative(
+                  BufferedImage image
+              ) {
+
+                  int width = image.getWidth();
+                  int height = image.getHeight();
+
+                  NativeImage output =
+                      new NativeImage(
+                          width,
+                          height,
+                          false
+                      );
+
+                  try {
+
+                      for (int y = 0; y < height; y++) {
+
+                          for (int x = 0; x < width; x++) {
+
+                              int rgb = image.getRGB(x,y);
+
+                              int r = (rgb >> 16) & 255;
+                              int g = (rgb >> 8) & 255;
+                              int b = rgb & 255;
+
+                              int abgr =
+                                  0xFF000000
+                                  | (b << 16)
+                                  | (g << 8)
+                                  | r;
+
+                              output.setPixelRGBA(
+                                  x,
+                                  y,
+                                  abgr
+                              );
+                          }
+                      }
+
+                      return output;
+
+                  } catch (RuntimeException e) {
+
+                      output.close();
+                      throw e;
+                  }
+              }
+
+              private void load(Path file) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  CompletableFuture.runAsync(() -> {
+
+                      try {
+
+                          BufferedImage image =
+                              readImage(file);
+
+                          NativeImage nativeImage =
+                              toNative(image);
+
+                          mc.execute(() -> {
+
+                              if (mc.screen != this) {
+
+                                  nativeImage.close();
+                                  image.flush();
+
+                                  return;
+                              }
+
+                              try {
+
+                                  mc.getTextureManager()
+                                      .register(
+                                          PREVIEW,
+                                          new DynamicTexture(
+                                              nativeImage
+                                          )
+                                      );
+
+                                  textureRegistered = true;
+                                  selectedImage = image;
+
+                                  ready = true;
+
+                                  status =
+                                      "2048 x 1024 - Ready";
+
+                                  if (applyButton != null) {
+                                      applyButton.active = true;
+                                  }
+
+                              } catch (Exception e) {
+
+                                  nativeImage.close();
+
+                                  status =
+                                      "Cannot create preview";
+                              }
+                          });
+
+                      } catch (Exception e) {
+
+                          mc.execute(() -> {
+
+                              if (mc.screen == this) {
+
+                                  status =
+                                      "Invalid or oversized image";
+                              }
+                          });
+                      }
+                  });
+              }
+
+              @Override
+              protected void init() {
+
+                  int buttonY = height / 2 + 63;
+
+                  applyButton = Button.builder(
+                      Component.literal("Apply"),
+                      button -> apply()
+                  ).bounds(
+                      width / 2 - 103,
+                      buttonY,
+                      100,
+                      20
+                  ).build();
+
+                  applyButton.active = ready && !saving;
+
+                  addRenderableWidget(applyButton);
+
+                  addRenderableWidget(
+                      Button.builder(
+                          Component.literal("Cancel"),
+                          button -> onClose()
+                      ).bounds(
+                          width / 2 + 3,
+                          buttonY,
+                          100,
+                          20
+                      ).build()
+                  );
+              }
+
+              private void apply() {
+
+                  if (
+                      !ready
+                      || saving
+                      || selectedImage == null
+                  ) return;
+
+                  saving = true;
+                  applyButton.active = false;
+
+                  status = "Saving...";
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  final BufferedImage image = selectedImage;
+
+                  CompletableFuture.runAsync(() -> {
+
+                      Path temp = null;
+
+                      try {
+
+                          Files.createDirectories(CONFIG);
+
+                          temp = Files.createTempFile(
+                              CONFIG,
+                              "crystal-image-",
+                              ".tmp"
+                          );
+
+                          boolean written =
+                              ImageIO.write(
+                                  image,
+                                  "png",
+                                  temp.toFile()
+                              );
+
+                          if (!written) {
+                              throw new IOException(
+                                  "Cannot encode PNG"
+                              );
+                          }
+
+                          Files.move(
+                              temp,
+                              SKY,
+                              StandardCopyOption.REPLACE_EXISTING
+                          );
+
+                          mc.execute(() -> {
+
+                              CrystalClient.config.sky = 6;
+
+                              CrystalClient.config.save();
+
+                              CrystalSky.invalidate();
+
+                              saving = false;
+
+                              if (mc.screen == this) {
+                                  mc.setScreen(parent);
+                              }
+                          });
+
+                      } catch (Exception e) {
+
+                          mc.execute(() -> {
+
+                              saving = false;
+
+                              if (mc.screen == this) {
+
+                                  status = "Cannot save image";
+
+                                  applyButton.active = true;
+                              }
+                          });
+
+                      } finally {
+
+                          if (temp != null) {
+
+                              try {
+
+                                  Files.deleteIfExists(temp);
+
+                              } catch (IOException ignored) {
+                              }
+                          }
+                      }
+                  });
+              }
+
+              @Override
+              public void render(
+                  GuiGraphics graphics,
+                  int mouseX,
+                  int mouseY,
+                  float delta
+              ) {
+
+                  int centerX = width / 2;
+                  int centerY = height / 2;
+
+                  int accent =
+                      CrystalClient.config.accentColor;
+
+                  graphics.fill(
+                      0,
+                      0,
+                      width,
+                      height,
+                      0x99000000
+                  );
+
+                  CrystalScreen.rounded(
+                      graphics,
+                      centerX - 135,
+                      centerY - 103,
+                      270,
+                      200,
+                      8,
+                      0xFA11111B
+                  );
+
+                  graphics.drawCenteredString(
+                      font,
+                      "Crystal | Custom Sky",
+                      centerX,
+                      centerY - 93,
+                      accent
+                  );
+
+                  CrystalScreen.rounded(
+                      graphics,
+                      centerX - 114,
+                      centerY - 76,
+                      228,
+                      116,
+                      5,
+                      0xFF20202D
+                  );
+
+                  if (ready && textureRegistered) {
+
+                      graphics.blit(
+                          PREVIEW,
+                          centerX - 110,
+                          centerY - 73,
+                          220,
+                          110,
+                          0f,
+                          0f,
+                          2048,
+                          1024,
+                          2048,
+                          1024
+                      );
+                  }
+
+                  graphics.drawCenteredString(
+                      font,
+                      status,
+                      centerX,
+                      centerY + 46,
+                      0xFFBBBBCC
+                  );
+
+                  super.render(
+                      graphics,
+                      mouseX,
+                      mouseY,
+                      delta
+                  );
+              }
+
+              @Override
+              public void onClose() {
+
+                  if (saving) return;
+
+                  Minecraft.getInstance()
+                      .setScreen(parent);
+              }
+
+              @Override
+              public void removed() {
+
+                  if (textureRegistered) {
+
+                      Minecraft.getInstance()
+                          .getTextureManager()
+                          .release(PREVIEW);
+
+                      textureRegistered = false;
+                  }
+
+                  if (selectedImage != null && !saving) {
+
+                      selectedImage.flush();
+                      selectedImage = null;
+                  }
+
+                  super.removed();
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+          }
+          JAVA
+
+      - name: Compile Crystal 0.2.1
+        run: gradle clean build --stacktrace
+
+      - name: Save Crystal Source Code
+        uses: actions/upload-artifact@v4
+        with:
+          name: Crystal-0.2.1-Sources
+          path: |
+            src/
+            build.gradle
+            settings.gradle
+            gradle.properties
+          if-no-files-found: error
+
+      - name: Install ClamAV
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+
+      - name: Antivirus Scan
+        run: |
+          set -euo pipefail
+          clamscan \
+            --scan-archive=yes \
+            --alert-exceeds-max=yes \
+            --recursive \
+            build/libs/
 
       - name: Upload Crystal Client
         uses: actions/upload-artifact@v4
         with:
-          name: CrystalClient-0.2.0-1.20.1
+          name: CrystalClient-0.2.1-1.20.1
           path: |
             build/libs/*.jar
             !build/libs/*-sources.jar
