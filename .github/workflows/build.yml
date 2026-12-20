@@ -458,13 +458,1409 @@ jobs:
           }
           JAVA_EOF
 
+            - name: Crystal Client 0.2.0 Visual Update
+        run: |
+          mkdir -p src/main/java/ru/crystal
+
+          python3 << 'PYTHON'
+          from pathlib import Path
+
+          old = Path("src/main/java/ru/crystail")
+          new = Path("src/main/java/ru/crystal")
+
+          for file in old.glob("*.java"):
+              text = file.read_text()
+              text = text.replace("Crystail", "Crystal")
+              text = text.replace("crystail", "crystal")
+              text = text.replace("0.1.0", "0.2.0")
+
+              target = new / file.name.replace("Crystail", "Crystal")
+              target.write_text(text)
+              file.unlink()
+
+          for name in [
+              "settings.gradle",
+              "gradle.properties",
+              "src/main/resources/fabric.mod.json"
+          ]:
+              path = Path(name)
+              text = path.read_text()
+              text = text.replace("Crystail", "Crystal")
+              text = text.replace("crystail", "crystal")
+              text = text.replace("0.1.0", "0.2.0")
+              path.write_text(text)
+
+          config = new / "CrystalConfig.java"
+          text = config.read_text()
+          text = text.replace(
+              "public int accentColor",
+              """
+              public int sky = 0;
+              public boolean killEffect = true;
+              public boolean totemEffect = true;
+              public boolean trajectory = false;
+              public boolean hitParticles = true;
+              public boolean jumpCircle = true;
+              public boolean landingEffect = true;
+
+              public int accentColor"""
+          )
+          config.write_text(text)
+
+          client = new / "CrystalClient.java"
+          text = client.read_text()
+          text = text.replace(
+              "config = CrystalConfig.load();",
+              "config = CrystalConfig.load(); VisualEffects.initialize();"
+          )
+          client.write_text(text)
+
+          import json
+
+          mod = Path("src/main/resources/fabric.mod.json")
+          data = json.loads(mod.read_text())
+          data["mixins"] = ["crystal.mixins.json"]
+          mod.write_text(json.dumps(data, indent=2))
+          PYTHON
+
+          cat >> build.gradle << 'GRADLE'
+
+          loom {
+              mixin {
+                  defaultRefmapName = "crystal.refmap.json"
+              }
+          }
+          GRADLE
+
+          cat > src/main/resources/crystal.mixins.json << 'JSON'
+          {
+            "required": true,
+            "package": "ru.crystal",
+            "compatibilityLevel": "JAVA_17",
+            "refmap": "crystal.refmap.json",
+            "client": [
+              "SkyMixin",
+              "TotemMixin"
+            ],
+            "injectors": {
+              "defaultRequire": 1
+            }
+          }
+          JSON
+
+          cat > src/main/java/ru/crystal/CrystalScreen.java << 'JAVA'
+          package ru.crystal;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class CrystalScreen extends Screen {
+
+              private static final int W = 310;
+              private static final int H = 201;
+
+              private int x;
+              private int y;
+              private int tab = 0;
+
+              private boolean dragging;
+              private double dragX;
+              private double dragY;
+
+              private String status = "";
+
+              private static final String[] INTERFACE = {
+                  "Watermark",
+                  "FPS Counter",
+                  "Coordinates",
+                  "Clock",
+                  "Direction",
+                  "Memory",
+                  "Menu Shadow",
+                  "HUD Background"
+              };
+
+              private static final String[] VISUALS = {
+                  "Sky",
+                  "Custom Sky",
+                  "Kill Effect",
+                  "Totem Effect",
+                  "Trajectory",
+                  "Hit Particles",
+                  "Jump Circle",
+                  "Landing Effect"
+              };
+
+              private static final int[] COLORS = {
+                  0xFF8860FF,
+                  0xFF458BFF,
+                  0xFF00D9FF,
+                  0xFF00D68F,
+                  0xFFFF538A,
+                  0xFFFF4141,
+                  0xFFFFA326,
+                  0xFFFFFFFF
+              };
+
+              public CrystalScreen() {
+                  super(Component.literal("Crystal Client"));
+              }
+
+              @Override
+              protected void init() {
+                  x = (width - W) / 2;
+                  y = (height - H) / 2;
+              }
+
+              private CrystalConfig cfg() {
+                  return CrystalClient.config;
+              }
+
+              @Override
+              public void render(
+                  GuiGraphics g,
+                  int mx,
+                  int my,
+                  float delta
+              ) {
+                  CrystalConfig c = cfg();
+
+                  int accent = c.accentColor;
+                  int white = 0xFFFFFFFF;
+                  int muted = 0xFF9696AC;
+
+                  g.fill(0,0,width,height,0x49000000);
+
+                  if (c.menuShadow) {
+                      for (int i = 8; i > 0; i--) {
+                          rounded(
+                              g,x-i,y-i,
+                              W+i*2,H+i*2,
+                              8,0x12000000
+                          );
+                      }
+                  }
+
+                  rounded(g,x,y,W,H,7,0xF5101018);
+
+                  rounded(
+                      g,x+10,y+10,
+                      10,10,3,accent
+                  );
+
+                  g.drawString(
+                      font,"Crystal",
+                      x+25,y+11,white,false
+                  );
+
+                  g.drawString(
+                      font,"Interface",
+                      x+87,y+11,
+                      tab == 0 ? accent : muted,false
+                  );
+
+                  g.drawString(
+                      font,"Visuals",
+                      x+159,y+11,
+                      tab == 1 ? accent : muted,false
+                  );
+
+                  g.drawString(
+                      font,"v0.2",
+                      x+247,y+11,muted,false
+                  );
+
+                  g.drawString(
+                      font,"X",
+                      x+294,y+11,white,false
+                  );
+
+                  int underline = tab == 0 ? 86 : 158;
+
+                  rounded(
+                      g,x+underline,y+24,
+                      tab == 0 ? 50 : 40,
+                      2,1,accent
+                  );
+
+                  g.fill(
+                      x+10,y+30,
+                      x+W-10,y+31,
+                      0xFF282836
+                  );
+
+                  String[] names =
+                      tab == 0 ? INTERFACE : VISUALS;
+
+                  for (int i=0;i<8;i++) {
+
+                      int cx = x+10+(i%2)*147;
+                      int cy = y+39+(i/2)*28;
+
+                      boolean hover = inside(
+                          mx,my,cx,cy,143,23
+                      );
+
+                      rounded(
+                          g,cx,cy,143,23,4,
+                          hover ? 0xFF292938 : 0xFF191922
+                      );
+
+                      String label = names[i];
+
+                      if (tab == 1 && i == 0) {
+                          label = "Sky: " + CrystalSky.name();
+                      }
+
+                      boolean active = enabled(i);
+
+                      g.drawString(
+                          font,label,cx+7,cy+8,
+                          active ? white : muted,false
+                      );
+
+                      if (tab == 1 && i <= 1) {
+
+                          g.drawString(
+                              font,
+                              i == 0 ? ">" : "...",
+                              cx+124,cy+8,accent,false
+                          );
+
+                      } else {
+
+                          rounded(
+                              g,cx+115,cy+6,
+                              21,11,5,
+                              active ? accent : 0xFF393947
+                          );
+
+                          rounded(
+                              g,cx+(active ? 127 : 117),
+                              cy+8,7,7,3,
+                              active ? white : 0xFF9393A5
+                          );
+                      }
+                  }
+
+                  g.fill(
+                      x+10,y+152,
+                      x+W-10,y+153,
+                      0xFF282836
+                  );
+
+                  g.drawString(
+                      font,"Theme",
+                      x+13,y+166,muted,false
+                  );
+
+                  for (int i=0;i<COLORS.length;i++) {
+
+                      int px = x+60+i*28;
+                      int py = y+163;
+
+                      if (COLORS[i] == accent) {
+                          rounded(
+                              g,px-2,py-2,
+                              19,19,5,0xFF84849B
+                          );
+                      }
+
+                      rounded(
+                          g,px,py,15,15,4,COLORS[i]
+                      );
+                  }
+
+                  if (!status.isEmpty()) {
+                      g.drawString(
+                          font,status,
+                          x+12,y+185,accent,false
+                      );
+                  }
+              }
+
+              private boolean enabled(int i) {
+
+                  CrystalConfig c = cfg();
+
+                  if (tab == 0) {
+                      return switch(i) {
+                          case 0 -> c.watermark;
+                          case 1 -> c.fps;
+                          case 2 -> c.coordinates;
+                          case 3 -> c.clock;
+                          case 4 -> c.direction;
+                          case 5 -> c.memory;
+                          case 6 -> c.menuShadow;
+                          case 7 -> c.hudBackground;
+                          default -> false;
+                      };
+                  }
+
+                  return switch(i) {
+                      case 0 -> c.sky != 0;
+                      case 1 -> c.sky == 6;
+                      case 2 -> c.killEffect;
+                      case 3 -> c.totemEffect;
+                      case 4 -> c.trajectory;
+                      case 5 -> c.hitParticles;
+                      case 6 -> c.jumpCircle;
+                      case 7 -> c.landingEffect;
+                      default -> false;
+                  };
+              }
+
+              private void toggle(int i) {
+
+                  CrystalConfig c = cfg();
+
+                  if (tab == 0) {
+
+                      switch(i) {
+                          case 0 -> c.watermark = !c.watermark;
+                          case 1 -> c.fps = !c.fps;
+                          case 2 -> c.coordinates = !c.coordinates;
+                          case 3 -> c.clock = !c.clock;
+                          case 4 -> c.direction = !c.direction;
+                          case 5 -> c.memory = !c.memory;
+                          case 6 -> c.menuShadow = !c.menuShadow;
+                          case 7 -> c.hudBackground = !c.hudBackground;
+                      }
+
+                  } else {
+
+                      switch(i) {
+
+                          case 0 -> {
+                              c.sky = c.sky >= 5 ? 0 : c.sky+1;
+                              CrystalSky.invalidate();
+                              status = "Sky: " + CrystalSky.name();
+                          }
+
+                          case 1 -> {
+                              status = CrystalSky.choose();
+                          }
+
+                          case 2 ->
+                              c.killEffect = !c.killEffect;
+
+                          case 3 ->
+                              c.totemEffect = !c.totemEffect;
+
+                          case 4 ->
+                              c.trajectory = !c.trajectory;
+
+                          case 5 ->
+                              c.hitParticles = !c.hitParticles;
+
+                          case 6 ->
+                              c.jumpCircle = !c.jumpCircle;
+
+                          case 7 ->
+                              c.landingEffect = !c.landingEffect;
+                      }
+                  }
+
+                  c.save();
+              }
+
+              @Override
+              public boolean mouseClicked(
+                  double mx,double my,int button
+              ) {
+                  if (button != 0) {
+                      return super.mouseClicked(mx,my,button);
+                  }
+
+                  if (inside(mx,my,x+285,y+4,23,24)) {
+                      onClose();
+                      return true;
+                  }
+
+                  if (inside(mx,my,x+80,y+4,66,24)) {
+                      tab = 0;
+                      status = "";
+                      return true;
+                  }
+
+                  if (inside(mx,my,x+150,y+4,59,24)) {
+                      tab = 1;
+                      status = "";
+                      return true;
+                  }
+
+                  if (inside(mx,my,x,y,W,30)) {
+                      dragging = true;
+                      dragX = mx-x;
+                      dragY = my-y;
+                      return true;
+                  }
+
+                  for (int i=0;i<8;i++) {
+
+                      int cx = x+10+(i%2)*147;
+                      int cy = y+39+(i/2)*28;
+
+                      if (inside(mx,my,cx,cy,143,23)) {
+                          toggle(i);
+                          return true;
+                      }
+                  }
+
+                  for (int i=0;i<COLORS.length;i++) {
+
+                      if (inside(
+                          mx,my,x+60+i*28,
+                          y+163,15,15
+                      )) {
+                          cfg().accentColor = COLORS[i];
+                          cfg().save();
+                          return true;
+                      }
+                  }
+
+                  return super.mouseClicked(mx,my,button);
+              }
+
+              @Override
+              public boolean mouseDragged(
+                  double mx,double my,int button,
+                  double dx,double dy
+              ) {
+                  if (dragging && button == 0) {
+
+                      x = Math.max(
+                          0,Math.min(width-W,(int)(mx-dragX))
+                      );
+
+                      y = Math.max(
+                          0,Math.min(height-H,(int)(my-dragY))
+                      );
+
+                      return true;
+                  }
+
+                  return super.mouseDragged(
+                      mx,my,button,dx,dy
+                  );
+              }
+
+              @Override
+              public boolean mouseReleased(
+                  double mx,double my,int button
+              ) {
+                  dragging = false;
+                  return super.mouseReleased(mx,my,button);
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+
+              @Override
+              public void onClose() {
+                  cfg().save();
+                  super.onClose();
+              }
+
+              private boolean inside(
+                  double mx,double my,
+                  int x,int y,int w,int h
+              ) {
+                  return mx>=x && mx<x+w
+                      && my>=y && my<y+h;
+              }
+
+              public static void rounded(
+                  GuiGraphics g,
+                  int x,int y,int w,int h,
+                  int radius,int color
+              ) {
+                  int r = Math.min(
+                      radius,Math.min(w,h)/2
+                  );
+
+                  g.fill(x,y+r,x+w,y+h-r,color);
+
+                  for (int i=0;i<r;i++) {
+
+                      double dy = r-i-0.5;
+
+                      int offset = (int)Math.round(
+                          r-Math.sqrt(r*r-dy*dy)
+                      );
+
+                      g.fill(
+                          x+offset,y+i,
+                          x+w-offset,y+i+1,color
+                      );
+
+                      g.fill(
+                          x+offset,y+h-i-1,
+                          x+w-offset,y+h-i,color
+                      );
+                  }
+              }
+          }
+          JAVA
+
+          cat > src/main/java/ru/crystal/VisualEffects.java << 'JAVA'
+          package ru.crystal;
+
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.multiplayer.ClientLevel;
+          import net.minecraft.core.particles.ParticleTypes;
+          import net.minecraft.core.particles.ParticleOptions;
+          import net.minecraft.core.particles.DustParticleOptions;
+
+          import net.minecraft.world.InteractionResult;
+          import net.minecraft.world.entity.Entity;
+          import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.phys.AABB;
+          import net.minecraft.world.phys.Vec3;
+
+          import org.joml.Vector3f;
+
+          import java.util.List;
+
+          public class VisualEffects {
+
+              private static LivingEntity target;
+
+              private static int targetTicks;
+              private static boolean wasGrounded;
+              private static double lastVerticalSpeed;
+              private static ClientLevel previousLevel;
+
+              public static void initialize() {
+
+                  AttackEntityCallback.EVENT.register(
+                      (player,level,hand,entity,hit) -> {
+
+                          Minecraft mc = Minecraft.getInstance();
+
+                          if (
+                              level.isClientSide
+                              && player == mc.player
+                              && entity instanceof LivingEntity living
+                              && mc.level != null
+                          ) {
+                              target = living;
+                              targetTicks = 60;
+
+                              if (CrystalClient.config.hitParticles) {
+                                  burst(
+                                      mc.level,
+                                      entity.position().add(
+                                          0,entity.getBbHeight()*0.6,0
+                                      ),
+                                      crystalDust(),
+                                      15
+                                  );
+                              }
+                          }
+
+                          return InteractionResult.PASS;
+                      }
+                  );
+
+                  ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+
+                      if (mc.player == null || mc.level == null) {
+                          target = null;
+                          previousLevel = null;
+                          return;
+                      }
+
+                      if (mc.isPaused()) return;
+
+                      var player = mc.player;
+                      var level = mc.level;
+                      var c = CrystalClient.config;
+
+                      if (level != previousLevel) {
+                          previousLevel = level;
+                          wasGrounded = player.onGround();
+                          lastVerticalSpeed = 0;
+                          target = null;
+                      }
+
+                      if (target != null) {
+
+                          if (target.isDeadOrDying()) {
+
+                              if (c.killEffect && targetTicks > 0) {
+
+                                  Vec3 p = target.position();
+
+                                  for (int i=0;i<5;i++) {
+                                      ring(
+                                          level,
+                                          p.add(0,i*0.35,0),
+                                          0.5+i*0.12,
+                                          24,
+                                          ParticleTypes.END_ROD
+                                      );
+                                  }
+
+                                  burst(
+                                      level,p.add(0,1,0),
+                                      crystalDust(),50
+                                  );
+                              }
+
+                              target = null;
+
+                          } else if (
+                              --targetTicks <= 0
+                              || target.isRemoved()
+                          ) {
+                              target = null;
+                          }
+                      }
+
+                      boolean grounded = player.onGround();
+
+                      if (
+                          wasGrounded && !grounded
+                          && player.getDeltaMovement().y > 0.1
+                          && c.jumpCircle
+                      ) {
+                          ring(
+                              level,
+                              player.position().add(0,0.03,0),
+                              0.85,40,crystalDust()
+                          );
+                      }
+
+                      if (
+                          !wasGrounded && grounded
+                          && lastVerticalSpeed < -0.2
+                          && c.landingEffect
+                      ) {
+                          ring(
+                              level,
+                              player.position().add(0,0.05,0),
+                              1.1,40,crystalDust()
+                          );
+
+                          ring(
+                              level,
+                              player.position().add(0,0.1,0),
+                              0.7,28,ParticleTypes.END_ROD
+                          );
+                      }
+
+                      if (
+                          c.trajectory && !grounded
+                          && !player.isInWater()
+                          && !player.isFallFlying()
+                          && !player.getAbilities().flying
+                          && player.tickCount % 4 == 0
+                      ) {
+                          trajectory(mc);
+                      }
+
+                      wasGrounded = grounded;
+                      lastVerticalSpeed =
+                          player.getDeltaMovement().y;
+                  });
+              }
+
+              private static DustParticleOptions crystalDust() {
+
+                  int color =
+                      CrystalClient.config.accentColor;
+
+                  float r = ((color>>16)&255)/255f;
+                  float g = ((color>>8)&255)/255f;
+                  float b = (color&255)/255f;
+
+                  return new DustParticleOptions(
+                      new Vector3f(r,g,b),1.0f
+                  );
+              }
+
+              public static void totem() {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  if (
+                      mc.player == null || mc.level == null
+                      || !CrystalClient.config.totemEffect
+                  ) return;
+
+                  Vec3 p = mc.player.position();
+
+                  for (int i=0;i<5;i++) {
+                      ring(
+                          mc.level,
+                          p.add(0,0.25+i*0.35,0),
+                          1.3,28,
+                          ParticleTypes.TOTEM_OF_UNDYING
+                      );
+                  }
+
+                  burst(
+                      mc.level,
+                      p.add(0,1,0),
+                      ParticleTypes.END_ROD,35
+                  );
+              }
+
+              private static void trajectory(Minecraft mc) {
+
+                  var player = mc.player;
+                  var level = mc.level;
+
+                  if (player == null || level == null) return;
+
+                  Vec3 pos = player.position();
+                  Vec3 velocity = player.getDeltaMovement();
+                  AABB box = player.getBoundingBox();
+
+                  for (int i=0;i<60;i++) {
+
+                      Vec3 movement = Entity.collideBoundingBox(
+                          player,
+                          velocity,
+                          box,
+                          level,
+                          List.of()
+                      );
+
+                      pos = pos.add(movement);
+                      box = box.move(movement);
+
+                      if (i%3 == 0) {
+                          level.addParticle(
+                              crystalDust(),
+                              pos.x,pos.y+0.1,pos.z,
+                              0,0,0
+                          );
+                      }
+
+                      if (
+                          velocity.y < 0
+                          && movement.y > velocity.y+0.00001
+                      ) {
+                          ring(
+                              level,
+                              pos.add(0,0.05,0),
+                              0.65,22,crystalDust()
+                          );
+                          break;
+                      }
+
+                      double vx =
+                          Math.abs(movement.x-velocity.x)>0.00001
+                          ? 0 : velocity.x*0.91;
+
+                      double vz =
+                          Math.abs(movement.z-velocity.z)>0.00001
+                          ? 0 : velocity.z*0.91;
+
+                      double vy =
+                          Math.abs(movement.y-velocity.y)>0.00001
+                          ? 0 : velocity.y;
+
+                      velocity = new Vec3(
+                          vx,(vy-0.08)*0.98,vz
+                      );
+
+                      if (pos.y < level.getMinBuildHeight()) {
+                          break;
+                      }
+                  }
+              }
+
+              private static void ring(
+                  ClientLevel level,
+                  Vec3 center,
+                  double radius,
+                  int count,
+                  ParticleOptions type
+              ) {
+                  for (int i=0;i<count;i++) {
+
+                      double angle =
+                          2*Math.PI*i/count;
+
+                      double dx = Math.cos(angle)*radius;
+                      double dz = Math.sin(angle)*radius;
+
+                      level.addParticle(
+                          type,
+                          center.x+dx,
+                          center.y,
+                          center.z+dz,
+                          0,0.015,0
+                      );
+                  }
+              }
+
+              private static void burst(
+                  ClientLevel level,
+                  Vec3 p,
+                  ParticleOptions type,
+                  int amount
+              ) {
+                  for (int i=0;i<amount;i++) {
+
+                      double x = Math.random()-0.5;
+                      double y = Math.random()-0.5;
+                      double z = Math.random()-0.5;
+
+                      level.addParticle(
+                          type,
+                          p.x+x*0.7,
+                          p.y+y*0.7,
+                          p.z+z*0.7,
+                          x*0.3,y*0.3,z*0.3
+                      );
+                  }
+              }
+          }
+          JAVA
+
+          cat > src/main/java/ru/crystal/TotemMixin.java << 'JAVA'
+          package ru.crystal;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.multiplayer.ClientPacketListener;
+          import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
+
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(ClientPacketListener.class)
+          public abstract class TotemMixin {
+
+              @Inject(
+                  method = "handleEntityEvent",
+                  at = @At("RETURN")
+              )
+              private void crystalTotem(
+                  ClientboundEntityEventPacket packet,
+                  CallbackInfo ci
+              ) {
+                  Minecraft mc = Minecraft.getInstance();
+
+                  if (
+                      mc.level != null
+                      && mc.player != null
+                      && packet.getEventId() == 35
+                      && packet.getEntity(mc.level) == mc.player
+                  ) {
+                      VisualEffects.totem();
+                  }
+              }
+          }
+          JAVA
+
+          cat > src/main/java/ru/crystal/CrystalSky.java << 'JAVA'
+          package ru.crystal;
+
+          import com.mojang.blaze3d.platform.NativeImage;
+          import com.mojang.blaze3d.systems.RenderSystem;
+          import com.mojang.blaze3d.vertex.*;
+
+          import net.fabricmc.loader.api.FabricLoader;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.renderer.GameRenderer;
+          import net.minecraft.client.renderer.texture.DynamicTexture;
+          import net.minecraft.resources.ResourceLocation;
+
+          import org.joml.Matrix4f;
+          import org.lwjgl.util.tinyfd.TinyFileDialogs;
+
+          import javax.imageio.ImageIO;
+          import java.awt.image.BufferedImage;
+          import java.awt.Graphics2D;
+          import java.awt.RenderingHints;
+          import java.nio.file.Path;
+          import java.nio.file.Files;
+          import java.util.Random;
+
+          public class CrystalSky {
+
+              private static final String[] NAMES = {
+                  "Vanilla",
+                  "Galaxy",
+                  "Sunset",
+                  "Frozen",
+                  "Sakura",
+                  "Midnight",
+                  "Custom"
+              };
+
+              private static final Path CUSTOM =
+                  FabricLoader.getInstance()
+                      .getConfigDir()
+                      .resolve("crystal-sky.png");
+
+              private static final ResourceLocation TEXTURE =
+                  new ResourceLocation(
+                      "crystal","dynamic_sky"
+                  );
+
+              private static int loaded = -1;
+
+              public static String name() {
+                  int i = CrystalClient.config.sky;
+
+                  return i>=0 && i<NAMES.length
+                      ? NAMES[i] : "Vanilla";
+              }
+
+              public static void invalidate() {
+                  loaded = -1;
+              }
+
+              public static String choose() {
+
+                  try {
+
+                      Minecraft mc = Minecraft.getInstance();
+
+                      Path screenshots =
+                          mc.gameDirectory.toPath()
+                              .resolve("screenshots");
+
+                      Files.createDirectories(screenshots);
+
+                      String selected =
+                          TinyFileDialogs.tinyfd_openFileDialog(
+                              "Crystal - Select PNG or JPG",
+                              screenshots.toAbsolutePath()
+                                  .toString()
+                                  + java.io.File.separator,
+                              null,
+                              null,
+                              false
+                          );
+
+                      if (selected == null) {
+                          return "Selection cancelled";
+                      }
+
+                      Path path = Path.of(selected);
+
+                      if (Files.size(path)>32L*1024*1024) {
+                          return "Image too large (max 32 MB)";
+                      }
+
+                      BufferedImage image =
+                          ImageIO.read(path.toFile());
+
+                      if (image == null) {
+                          return "Use PNG or JPG";
+                      }
+
+                      BufferedImage resized =
+                          new BufferedImage(
+                              2048,1024,
+                              BufferedImage.TYPE_INT_RGB
+                          );
+
+                      Graphics2D g = resized.createGraphics();
+
+                      g.setRenderingHint(
+                          RenderingHints.KEY_INTERPOLATION,
+                          RenderingHints.VALUE_INTERPOLATION_BILINEAR
+                      );
+
+                      g.drawImage(
+                          image,0,0,2048,1024,null
+                      );
+
+                      g.dispose();
+
+                      Files.createDirectories(CUSTOM.getParent());
+
+                      ImageIO.write(
+                          resized,"png",CUSTOM.toFile()
+                      );
+
+                      CrystalClient.config.sky = 6;
+                      CrystalClient.config.save();
+
+                      invalidate();
+
+                      return "Custom sky loaded!";
+
+                  } catch (Exception e) {
+                      e.printStackTrace();
+                      return "Cannot load image";
+                  }
+              }
+
+              private static int mix(
+                  int first,int second,double t
+              ) {
+                  t = Math.max(0,Math.min(1,t));
+
+                  int r = (int)(
+                      ((first>>16)&255)*(1-t)
+                      + ((second>>16)&255)*t
+                  );
+
+                  int g = (int)(
+                      ((first>>8)&255)*(1-t)
+                      + ((second>>8)&255)*t
+                  );
+
+                  int b = (int)(
+                      (first&255)*(1-t)
+                      + (second&255)*t
+                  );
+
+                  return (r<<16)|(g<<8)|b;
+              }
+
+              private static BufferedImage generate(int theme) {
+
+                  int w = 1024;
+                  int h = 512;
+
+                  BufferedImage image =
+                      new BufferedImage(
+                          w,h,BufferedImage.TYPE_INT_RGB
+                      );
+
+                  int top = switch(theme) {
+                      case 1 -> 0x08051E;
+                      case 2 -> 0x39245D;
+                      case 3 -> 0x145487;
+                      case 4 -> 0x734498;
+                      case 5 -> 0x020410;
+                      default -> 0x17213A;
+                  };
+
+                  int horizon = switch(theme) {
+                      case 1 -> 0x944CDE;
+                      case 2 -> 0xFF9963;
+                      case 3 -> 0xD6F8FF;
+                      case 4 -> 0xFFB9DA;
+                      case 5 -> 0x172457;
+                      default -> 0x5599FF;
+                  };
+
+                  int glow = switch(theme) {
+                      case 1 -> 0xDA81FF;
+                      case 2 -> 0xFFE79C;
+                      case 3 -> 0xF0FFFF;
+                      case 4 -> 0xFFE1F3;
+                      case 5 -> 0x677DD0;
+                      default -> 0xFFFFFF;
+                  };
+
+                  Random random =
+                      new Random(777L+theme);
+
+                  for (int y=0;y<h;y++) {
+
+                      double v = (double)y/h;
+
+                      for (int x=0;x<w;x++) {
+
+                          double u = (double)x/w;
+                          double angle = u*Math.PI*2;
+
+                          double gradient =
+                              Math.pow(
+                                  Math.max(
+                                      0,1-Math.abs(v-0.5)*2
+                                  ),1.25
+                              );
+
+                          int color =
+                              mix(top,horizon,gradient);
+
+                          double cloud =
+                              Math.sin(angle*3+v*19)
+                              + Math.sin(angle*7-v*42)*0.5
+                              + Math.sin(angle*13+v*57)*0.25;
+
+                          double band =
+                              0.33
+                              +0.09*Math.sin(angle*2)
+                              +0.025*cloud;
+
+                          double mist =
+                              Math.exp(
+                                  -Math.pow((v-band)/0.065,2)
+                              );
+
+                          double strength =
+                              theme == 1 ? 0.55 : 0.2;
+
+                          color = mix(
+                              color,glow,
+                              mist*strength
+                              *(0.85+random.nextDouble()*0.15)
+                          );
+
+                          if (theme==2 || theme==4) {
+
+                              double dx =
+                                  Math.sin((u-0.63)*Math.PI)
+                                  /Math.PI*2;
+
+                              double dy = v-0.425;
+
+                              double dist =
+                                  Math.sqrt(dx*dx+dy*dy);
+
+                              color = mix(
+                                  color,0xFFF4D7,
+                                  0.75*Math.exp(-dist*14)
+                              );
+
+                              if (dist<0.037) {
+                                  color = 0xFFF5D9;
+                              }
+                          }
+
+                          if (
+                              (theme==1 || theme==5)
+                              && v<0.48
+                              && random.nextDouble()<0.004
+                          ) {
+                              color = mix(
+                                  color,0xFFFFFF,
+                                  random.nextDouble()
+                              );
+                          }
+
+                          image.setRGB(x,y,color);
+                      }
+                  }
+
+                  return image;
+              }
+
+              private static boolean prepare() {
+
+                  int mode = CrystalClient.config.sky;
+
+                  if (mode<=0 || mode>6) return false;
+
+                  if (loaded==mode) return true;
+
+                  try {
+
+                      BufferedImage image =
+                          mode==6
+                          ? ImageIO.read(CUSTOM.toFile())
+                          : generate(mode);
+
+                      if (image==null) return false;
+
+                      int w = image.getWidth();
+                      int h = image.getHeight();
+
+                      NativeImage nativeImage =
+                          new NativeImage(w,h,false);
+
+                      for (int y=0;y<h;y++) {
+                          for (int x=0;x<w;x++) {
+
+                              int rgb = image.getRGB(x,y);
+
+                              int r = (rgb>>16)&255;
+                              int g = (rgb>>8)&255;
+                              int b = rgb&255;
+
+                              int abgr =
+                                  0xFF000000|(b<<16)|(g<<8)|r;
+
+                              nativeImage.setPixelRGBA(
+                                  x,y,abgr
+                              );
+                          }
+                      }
+
+                      Minecraft.getInstance()
+                          .getTextureManager()
+                          .register(
+                              TEXTURE,
+                              new DynamicTexture(nativeImage)
+                          );
+
+                      loaded = mode;
+
+                      return true;
+
+                  } catch (Exception e) {
+
+                      e.printStackTrace();
+
+                      CrystalClient.config.sky = 0;
+                      CrystalClient.config.save();
+
+                      return false;
+                  }
+              }
+
+              private static void vertex(
+                  BufferBuilder b,
+                  Matrix4f matrix,
+                  double u,double v
+              ) {
+
+                  double longitude = u*Math.PI*2;
+                  double latitude = (0.5-v)*Math.PI;
+
+                  float x = (float)(
+                      24*Math.cos(latitude)
+                      *Math.sin(longitude)
+                  );
+
+                  float y = (float)(
+                      24*Math.sin(latitude)
+                  );
+
+                  float z = (float)(
+                      24*Math.cos(latitude)
+                      *Math.cos(longitude)
+                  );
+
+                  b.vertex(matrix,x,y,z)
+                      .uv((float)u,(float)v)
+                      .endVertex();
+              }
+
+              public static boolean render(PoseStack stack) {
+
+                  if (!prepare()) return false;
+
+                  Matrix4f matrix = stack.last().pose();
+
+                  RenderSystem.disableCull();
+                  RenderSystem.depthMask(false);
+
+                  RenderSystem.setShaderColor(
+                      1f,1f,1f,1f
+                  );
+
+                  RenderSystem.setShader(
+                      GameRenderer::getPositionTexShader
+                  );
+
+                  RenderSystem.setShaderTexture(
+                      0,TEXTURE
+                  );
+
+                  BufferBuilder buffer =
+                      Tesselator.getInstance().getBuilder();
+
+                  buffer.begin(
+                      VertexFormat.Mode.QUADS,
+                      DefaultVertexFormat.POSITION_TEX
+                  );
+
+                  int columns = 64;
+                  int rows = 32;
+
+                  for (int i=0;i<columns;i++) {
+                      for (int j=0;j<rows;j++) {
+
+                          double u0 = (double)i/columns;
+                          double u1 = (double)(i+1)/columns;
+
+                          double v0 = (double)j/rows;
+                          double v1 = (double)(j+1)/rows;
+
+                          vertex(buffer,matrix,u0,v0);
+                          vertex(buffer,matrix,u1,v0);
+                          vertex(buffer,matrix,u1,v1);
+                          vertex(buffer,matrix,u0,v1);
+                      }
+                  }
+
+                  BufferUploader.drawWithShader(
+                      buffer.end()
+                  );
+
+                  RenderSystem.depthMask(true);
+                  RenderSystem.enableCull();
+
+                  return true;
+              }
+          }
+          JAVA
+
+          cat > src/main/java/ru/crystal/SkyMixin.java << 'JAVA'
+          package ru.crystal;
+
+          import com.mojang.blaze3d.vertex.PoseStack;
+
+          import net.minecraft.client.Camera;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.renderer.LevelRenderer;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.world.level.material.FogType;
+
+          import org.joml.Matrix4f;
+
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(LevelRenderer.class)
+          public abstract class SkyMixin {
+
+              @Inject(
+                  method = "renderSky",
+                  at = @At("HEAD"),
+                  cancellable = true
+              )
+              private void crystalSky(
+                  PoseStack stack,
+                  Matrix4f projection,
+                  float delta,
+                  Camera camera,
+                  boolean foggy,
+                  Runnable setupFog,
+                  CallbackInfo ci
+              ) {
+
+                  Minecraft mc = Minecraft.getInstance();
+
+                  if (
+                      CrystalClient.config == null
+                      || CrystalClient.config.sky == 0
+                      || mc.level == null
+                      || mc.level.dimension() != Level.OVERWORLD
+                      || foggy
+                      || camera.getFluidInCamera() != FogType.NONE
+                  ) return;
+
+                  setupFog.run();
+
+                  if (CrystalSky.render(stack)) {
+                      ci.cancel();
+                  }
+              }
+          }
+          JAVA
       - name: Compile Crystail
         run: gradle build --stacktrace
 
       - name: Upload Crystail Client
         uses: actions/upload-artifact@v4
         with:
-          name: CrystailClient-1.20.1
+           name: CrystalClient-0.2.0-1.20.1
           path: |
             build/libs/*.jar
             !build/libs/*-sources.jar
