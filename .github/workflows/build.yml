@@ -1852,8 +1852,7 @@ jobs:
               }
           }
           JAVA
-           - name: Crystal Client 0.2.1 Update
-        run: |
+       
           python3 << 'PYTHON'
           from pathlib import Path
 
