@@ -1,0 +1,471 @@
+name: Build Crystail Client
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source
+        uses: actions/checkout@v4
+
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Create Crystail sources
+        run: |
+          mkdir -p src/main/java/ru/crystail src/main/resources
+
+          cat > settings.gradle << 'SETTINGS_EOF'
+          pluginManagement {
+              repositories {
+                  maven {
+                      name = "Fabric"
+                      url = "https://maven.fabricmc.net/"
+                  }
+                  gradlePluginPortal()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "CrystailClient"
+          SETTINGS_EOF
+
+          cat > gradle.properties << 'PROPS_EOF'
+          org.gradle.jvmargs=-Xmx2G
+          org.gradle.parallel=true
+          minecraft_version=1.20.1
+          loader_version=0.16.14
+          fabric_version=0.92.2+1.20.1
+          mod_version=0.1.0
+          maven_group=ru.crystail
+          archives_base_name=CrystailClient
+          java_version=17
+          PROPS_EOF
+
+          cat > build.gradle << 'BUILD_EOF'
+          plugins {
+              id 'fabric-loom' version '1.10.5'
+          }
+          version = "${project.mod_version}+${project.minecraft_version}"
+          group = project.maven_group
+          base {
+              archivesName = project.archives_base_name
+          }
+          repositories {
+              mavenCentral()
+              maven {
+                  url = "https://maven.fabricmc.net/"
+              }
+          }
+          dependencies {
+              minecraft "com.mojang:minecraft:${project.minecraft_version}"
+              mappings loom.officialMojangMappings()
+              modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+          }
+          processResources {
+              def props = [
+                  version: project.version,
+                  minecraft_version: project.minecraft_version,
+                  java_version: project.java_version
+              ]
+              inputs.properties props
+              filesMatching("fabric.mod.json") {
+                  expand props
+              }
+          }
+          tasks.withType(JavaCompile).configureEach {
+              options.encoding = "UTF-8"
+              options.release = Integer.parseInt(project.java_version)
+          }
+          java {
+              sourceCompatibility = JavaVersion.toVersion(project.java_version)
+              targetCompatibility = JavaVersion.toVersion(project.java_version)
+              withSourcesJar()
+          }
+          BUILD_EOF
+
+          cat > src/main/resources/fabric.mod.json << 'JSON_EOF'
+          {
+            "schemaVersion": 1,
+            "id": "crystail",
+            "version": "${version}",
+            "name": "Crystail Client",
+            "description": "Customizable Minecraft client with Crystal UI",
+            "authors": ["Crystail Team"],
+            "environment": "client",
+            "entrypoints": {
+              "client": ["ru.crystail.CrystailClient"]
+            },
+            "depends": {
+              "fabricloader": ">=0.16.0",
+              "minecraft": "~${minecraft_version}",
+              "java": ">=${java_version}",
+              "fabric-api": "*"
+            }
+          }
+          JSON_EOF
+
+          cat > src/main/java/ru/crystail/CrystailClient.java << 'JAVA_EOF'
+          package ru.crystail;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+          import org.lwjgl.glfw.GLFW;
+
+          public class CrystailClient implements ClientModInitializer {
+              public static final String NAME = "Crystail";
+              public static final String VERSION = "0.1.0";
+              public static CrystailConfig config;
+              private static boolean wasPressed = false;
+
+              @Override
+              public void onInitializeClient() {
+                  config = CrystailConfig.load();
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      if (client.player == null) {
+                          wasPressed = false;
+                          return;
+                      }
+                      long window = client.getWindow().getWindow();
+                      boolean pressed = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+                      if (pressed && !wasPressed) {
+                          if (client.screen == null) {
+                              client.setScreen(new CrystailScreen());
+                          } else if (client.screen instanceof CrystailScreen) {
+                              client.setScreen(null);
+                          }
+                      }
+                      wasPressed = pressed;
+                  });
+                  HudRenderCallback.EVENT.register((graphics, tickDelta) -> {
+                      CrystailHud.render(graphics);
+                  });
+                  System.out.println("[Crystail] Client initialized!");
+              }
+          }
+          JAVA_EOF
+
+          cat > src/main/java/ru/crystail/CrystailConfig.java << 'JAVA_EOF'
+          package ru.crystail;
+
+          import com.google.gson.Gson;
+          import com.google.gson.GsonBuilder;
+          import net.fabricmc.loader.api.FabricLoader;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          public class CrystailConfig {
+              private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+              private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("crystail.json");
+              public boolean watermark = true;
+              public boolean fps = true;
+              public boolean coordinates = true;
+              public boolean clock = true;
+              public boolean direction = false;
+              public boolean memory = false;
+              public boolean menuShadow = true;
+              public boolean hudBackground = true;
+              public int accentColor = 0xFF8860FF;
+
+              public static CrystailConfig load() {
+                  try {
+                      if (Files.exists(FILE)) {
+                          String json = Files.readString(FILE);
+                          CrystailConfig config = GSON.fromJson(json, CrystailConfig.class);
+                          if (config != null) return config;
+                      }
+                  } catch (Exception error) {
+                      System.err.println("[Crystail] Config loading error: " + error.getMessage());
+                  }
+                  return new CrystailConfig();
+              }
+
+              public void save() {
+                  try {
+                      Files.createDirectories(FILE.getParent());
+                      Files.writeString(FILE, GSON.toJson(this));
+                  } catch (Exception error) {
+                      System.err.println("[Crystail] Config saving error: " + error.getMessage());
+                  }
+              }
+          }
+          JAVA_EOF
+
+          cat > src/main/java/ru/crystail/CrystailScreen.java << 'JAVA_EOF'
+          package ru.crystail;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+
+          public class CrystailScreen extends Screen {
+              private static final int PANEL_WIDTH = 350;
+              private static final int PANEL_HEIGHT = 214;
+              private static final int PANEL_COLOR = 0xF4111119;
+              private static final int CARD_COLOR = 0xFF191922;
+              private static final int HOVER_COLOR = 0xFF252534;
+              private static final int WHITE = 0xFFFFFFFF;
+              private static final int MUTED = 0xFF9898AC;
+              private int panelX;
+              private int panelY;
+              private boolean dragging;
+              private double dragX;
+              private double dragY;
+              private final String[] modules = {"Watermark", "FPS Counter", "Coordinates", "Clock", "Direction", "Memory", "Menu Shadow", "HUD Background"};
+              private final int[] colors = {0xFF8860FF, 0xFF458BFF, 0xFF00D9FF, 0xFF00D68F, 0xFFFF538A, 0xFFFF4141, 0xFFFFA326, 0xFFFFFFFF};
+
+              public CrystailScreen() {
+                  super(Component.literal("Crystail Client"));
+              }
+
+              @Override
+              protected void init() {
+                  panelX = (width - PANEL_WIDTH) / 2;
+                  panelY = (height - PANEL_HEIGHT) / 2;
+              }
+
+              @Override
+              public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+                  CrystailConfig config = CrystailClient.config;
+                  int accent = config.accentColor;
+                  graphics.fill(0, 0, width, height, 0x50000000);
+                  if (config.menuShadow) {
+                      for (int i = 7; i >= 1; i--) {
+                          rounded(graphics, panelX - i, panelY - i, PANEL_WIDTH + i * 2, PANEL_HEIGHT + i * 2, 8, 0x10000000);
+                      }
+                  }
+                  rounded(graphics, panelX, panelY, PANEL_WIDTH, PANEL_HEIGHT, 7, PANEL_COLOR);
+                  rounded(graphics, panelX + 12, panelY + 12, 11, 11, 3, accent);
+                  graphics.drawString(font, "Crystail", panelX + 30, panelY + 14, WHITE, false);
+                  graphics.drawString(font, "MODULES", panelX + 110, panelY + 14, accent, false);
+                  graphics.drawString(font, "v0.1.0", panelX + 265, panelY + 14, MUTED, false);
+                  graphics.drawString(font, "X", panelX + 330, panelY + 14, WHITE, false);
+                  graphics.fill(panelX + 10, panelY + 33, panelX + PANEL_WIDTH - 10, panelY + 34, 0xFF292936);
+                  for (int i = 0; i < modules.length; i++) {
+                      int column = i % 2;
+                      int row = i / 2;
+                      int x = panelX + 12 + column * 166;
+                      int y = panelY + 43 + row * 29;
+                      boolean hover = inside(mouseX, mouseY, x, y, 160, 24);
+                      boolean active = isEnabled(i);
+                      rounded(graphics, x, y, 160, 24, 4, hover ? HOVER_COLOR : CARD_COLOR);
+                      graphics.drawString(font, modules[i], x + 8, y + 8, active ? WHITE : MUTED, false);
+                      drawSwitch(graphics, x + 130, y + 7, active, accent);
+                  }
+                  graphics.fill(panelX + 12, panelY + 163, panelX + PANEL_WIDTH - 12, panelY + 164, 0xFF292936);
+                  graphics.drawString(font, "Theme", panelX + 14, panelY + 182, MUTED, false);
+                  for (int i = 0; i < colors.length; i++) {
+                      int x = panelX + 65 + i * 27;
+                      int y = panelY + 178;
+                      if (accent == colors[i]) {
+                          rounded(graphics, x - 2, y - 2, 20, 20, 5, 0xFF77778A);
+                      }
+                      rounded(graphics, x, y, 16, 16, 4, colors[i]);
+                  }
+              }
+
+              private void drawSwitch(GuiGraphics graphics, int x, int y, boolean enabled, int accent) {
+                  int background = enabled ? accent : 0xFF343442;
+                  rounded(graphics, x, y, 22, 11, 5, background);
+                  int knobX = enabled ? x + 12 : x + 2;
+                  rounded(graphics, knobX, y + 2, 7, 7, 3, enabled ? 0xFFFFFFFF : 0xFF9292A4);
+              }
+
+              private boolean isEnabled(int index) {
+                  CrystailConfig config = CrystailClient.config;
+                  return switch (index) {
+                      case 0 -> config.watermark;
+                      case 1 -> config.fps;
+                      case 2 -> config.coordinates;
+                      case 3 -> config.clock;
+                      case 4 -> config.direction;
+                      case 5 -> config.memory;
+                      case 6 -> config.menuShadow;
+                      case 7 -> config.hudBackground;
+                      default -> false;
+                  };
+              }
+
+              private void toggle(int index) {
+                  CrystailConfig config = CrystailClient.config;
+                  switch (index) {
+                      case 0 -> config.watermark = !config.watermark;
+                      case 1 -> config.fps = !config.fps;
+                      case 2 -> config.coordinates = !config.coordinates;
+                      case 3 -> config.clock = !config.clock;
+                      case 4 -> config.direction = !config.direction;
+                      case 5 -> config.memory = !config.memory;
+                      case 6 -> config.menuShadow = !config.menuShadow;
+                      case 7 -> config.hudBackground = !config.hudBackground;
+                  }
+                  config.save();
+              }
+
+              @Override
+              public boolean mouseClicked(double mouseX, double mouseY, int button) {
+                  if (button != 0) return super.mouseClicked(mouseX, mouseY, button);
+                  if (inside(mouseX, mouseY, panelX + 324, panelY + 8, 20, 20)) {
+                      onClose();
+                      return true;
+                  }
+                  if (inside(mouseX, mouseY, panelX, panelY, PANEL_WIDTH, 32)) {
+                      dragging = true;
+                      dragX = mouseX - panelX;
+                      dragY = mouseY - panelY;
+                      return true;
+                  }
+                  for (int i = 0; i < modules.length; i++) {
+                      int x = panelX + 12 + (i % 2) * 166;
+                      int y = panelY + 43 + (i / 2) * 29;
+                      if (inside(mouseX, mouseY, x, y, 160, 24)) {
+                          toggle(i);
+                          return true;
+                      }
+                  }
+                  for (int i = 0; i < colors.length; i++) {
+                      int x = panelX + 65 + i * 27;
+                      int y = panelY + 178;
+                      if (inside(mouseX, mouseY, x, y, 16, 16)) {
+                          CrystailClient.config.accentColor = colors[i];
+                          CrystailClient.config.save();
+                          return true;
+                      }
+                  }
+                  return super.mouseClicked(mouseX, mouseY, button);
+              }
+
+              @Override
+              public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+                  if (dragging && button == 0) {
+                      panelX = Math.max(0, Math.min(width - PANEL_WIDTH, (int) (mouseX - dragX)));
+                      panelY = Math.max(0, Math.min(height - PANEL_HEIGHT, (int) (mouseY - dragY)));
+                      return true;
+                  }
+                  return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+              }
+
+              @Override
+              public boolean mouseReleased(double mouseX, double mouseY, int button) {
+                  dragging = false;
+                  return super.mouseReleased(mouseX, mouseY, button);
+              }
+
+              @Override
+              public void onClose() {
+                  CrystailClient.config.save();
+                  super.onClose();
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+
+              private boolean inside(double mouseX, double mouseY, int x, int y, int w, int h) {
+                  return mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+              }
+
+              public static void rounded(GuiGraphics graphics, int x, int y, int w, int h, int radius, int color) {
+                  int r = Math.min(radius, Math.min(w, h) / 2);
+                  graphics.fill(x, y + r, x + w, y + h - r, color);
+                  for (int i = 0; i < r; i++) {
+                      double dy = r - i - 0.5;
+                      int offset = (int) Math.round(r - Math.sqrt(r * r - dy * dy));
+                      graphics.fill(x + offset, y + i, x + w - offset, y + i + 1, color);
+                      graphics.fill(x + offset, y + h - i - 1, x + w - offset, y + h - i, color);
+                  }
+              }
+          }
+          JAVA_EOF
+
+          cat > src/main/java/ru/crystail/CrystailHud.java << 'JAVA_EOF'
+          package ru.crystail;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import java.time.LocalTime;
+          import java.time.format.DateTimeFormatter;
+
+          public class CrystailHud {
+              private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
+
+              public static void render(GuiGraphics graphics) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player == null || mc.level == null || mc.options.hideGui) return;
+                  CrystailConfig config = CrystailClient.config;
+                  int y = 10;
+                  if (config.watermark) {
+                      drawWidget(graphics, "Crystail Client", 10, y, config.accentColor);
+                      y += 23;
+                  }
+                  if (config.fps) {
+                      drawWidget(graphics, "FPS: " + mc.getFps(), 10, y, 0xFFFFFFFF);
+                      y += 23;
+                  }
+                  if (config.coordinates) {
+                      int x = mc.player.getBlockX();
+                      int py = mc.player.getBlockY();
+                      int z = mc.player.getBlockZ();
+                      drawWidget(graphics, "XYZ: " + x + "  " + py + "  " + z, 10, y, 0xFFFFFFFF);
+                      y += 23;
+                  }
+                  if (config.direction) {
+                      String direction = mc.player.getDirection().getName();
+                      drawWidget(graphics, "Direction: " + direction, 10, y, 0xFFFFFFFF);
+                      y += 23;
+                  }
+                  if (config.memory) {
+                      Runtime runtime = Runtime.getRuntime();
+                      long used = (runtime.totalMemory() - runtime.freeMemory()) / 1024 / 1024;
+                      long maximum = runtime.maxMemory() / 1024 / 1024;
+                      drawWidget(graphics, "RAM: " + used + "/" + maximum + " MB", 10, y, 0xFFFFFFFF);
+                  }
+                  if (config.clock) {
+                      String time = LocalTime.now().format(TIME_FORMAT);
+                      int textWidth = mc.font.width(time);
+                      int screenWidth = mc.getWindow().getGuiScaledWidth();
+                      drawWidget(graphics, time, screenWidth - textWidth - 28, 10, 0xFFFFFFFF);
+                  }
+              }
+
+              private static void drawWidget(GuiGraphics graphics, String text, int x, int y, int color) {
+                  Minecraft mc = Minecraft.getInstance();
+                  CrystailConfig config = CrystailClient.config;
+                  int width = mc.font.width(text) + 16;
+                  if (config.hudBackground) {
+                      CrystailScreen.rounded(graphics, x, y, width, 19, 4, 0xDC11111A);
+                      CrystailScreen.rounded(graphics, x + 2, y + 4, 2, 11, 1, config.accentColor);
+                  }
+                  graphics.drawString(mc.font, text, x + 8, y + 6, color, false);
+              }
+          }
+          JAVA_EOF
+
+      - name: Compile Crystail
+        run: gradle build --stacktrace
+
+      - name: Upload Crystail Client
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrystailClient-1.20.1
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar
+          if-no-files-found: error
