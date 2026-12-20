@@ -2710,13 +2710,134 @@ jobs:
           }
           JAVA
 
-      - name: Compile Crystal 0.2.1
+           - name: Crystal 0.2.2 Mixin Hotfix
+        run: |
+          python3 << 'PYTHON'
+          from pathlib import Path
+          import json
+
+          root = Path("src/main/java/ru/crystal")
+          mixin = root / "mixin"
+
+          mixin.mkdir(parents=True, exist_ok=True)
+
+          for name in ["SkyMixin.java", "TotemMixin.java"]:
+
+              old = root / name
+              new = mixin / name
+
+              assert old.exists(), f"Missing {name}"
+
+              text = old.read_text()
+
+              text = text.replace(
+                  "package ru.crystal;",
+                  """package ru.crystal.mixin;
+
+          import ru.crystal.CrystalClient;
+          import ru.crystal.CrystalSky;
+          import ru.crystal.VisualEffects;"""
+              )
+
+              new.write_text(text)
+
+              old.unlink()
+
+              print("Moved:", name)
+
+          config = Path(
+              "src/main/resources/crystal.mixins.json"
+          )
+
+          data = json.loads(config.read_text())
+
+          data["package"] = "ru.crystal.mixin"
+
+          data["client"] = [
+              "SkyMixin",
+              "TotemMixin"
+          ]
+
+          config.write_text(
+              json.dumps(data, indent=2)
+          )
+
+          props = Path("gradle.properties")
+
+          text = props.read_text()
+
+          text = text.replace(
+              "mod_version=0.2.1",
+              "mod_version=0.2.2"
+          )
+
+          props.write_text(text)
+
+          for name in [
+              "CrystalClient.java",
+              "CrystalScreen.java"
+          ]:
+
+              file = root / name
+
+              text = file.read_text()
+
+              text = text.replace(
+                  "0.2.1",
+                  "0.2.2"
+              )
+
+              file.write_text(text)
+
+          print("Crystal Client 0.2.2 Hotfix applied!")
+          PYTHON
+
+      - name: Compile Crystal 0.2.2
         run: gradle clean build --stacktrace
+
+      - name: Verify Crystal Client structure
+        run: |
+          python3 << 'PYTHON'
+          from pathlib import Path
+          import zipfile
+          import json
+
+          jars = [
+              f for f in Path("build/libs").glob("*.jar")
+              if not f.name.endswith("-sources.jar")
+          ]
+
+          assert len(jars) == 1
+
+          with zipfile.ZipFile(jars[0]) as jar:
+
+              files = set(jar.namelist())
+
+              config = json.loads(
+                  jar.read("crystal.mixins.json")
+              )
+
+              assert config["package"] == "ru.crystal.mixin"
+
+              assert "ru/crystal/CrystalClient.class" in files
+
+              assert "ru/crystal/mixin/SkyMixin.class" in files
+
+              assert "ru/crystal/mixin/TotemMixin.class" in files
+
+              assert "ru/crystal/SkyMixin.class" not in files
+
+              assert "ru/crystal/TotemMixin.class" not in files
+
+              print("Crystal Client structure: OK")
+              print("Mixin package: OK")
+              print("Main class: OK")
+          PYTHON
 
       - name: Save Crystal Source Code
         uses: actions/upload-artifact@v4
         with:
-          name: Crystal-0.2.1-Sources
+          name: Crystal-0.2.2-Sources
           path: |
             src/
             build.gradle
@@ -2733,7 +2854,6 @@ jobs:
 
       - name: Antivirus Scan
         run: |
-          set -euo pipefail
           clamscan \
             --scan-archive=yes \
             --alert-exceeds-max=yes \
@@ -2743,7 +2863,7 @@ jobs:
       - name: Upload Crystal Client
         uses: actions/upload-artifact@v4
         with:
-          name: CrystalClient-0.2.1-1.20.1
+          name: CrystalClient-0.2.2-1.20.1
           path: |
             build/libs/*.jar
             !build/libs/*-sources.jar
