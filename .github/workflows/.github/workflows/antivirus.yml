@@ -1,0 +1,54 @@
+name: Crystal Antivirus Scan
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/antivirus.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  antivirus:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install ClamAV
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+
+      - name: Download existing Crystal archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          ARTIFACT_ID=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/50633194394/artifacts" \
+            --jq '.artifacts[] | select(.name == "CrystalClient-0.2.0-1.20.1" and .expired == false) | .id')
+
+          if [ -z "$ARTIFACT_ID" ]; then
+            echo "Archive not found or expired"
+            exit 1
+          fi
+
+          gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" \
+            > CrystalClient.zip
+
+      - name: Verify original archive
+        run: |
+          echo "d4241141c42850986e32ceef7720eea54fc636acb0a8cdd3ed7e388b32118122  CrystalClient.zip" | sha256sum -c -
+
+      - name: Antivirus Scan
+        run: |
+          clamscan \
+            --scan-archive=yes \
+            --alert-exceeds-max=yes \
+            --verbose \
+            CrystalClient.zip
