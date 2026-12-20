@@ -2710,8 +2710,7 @@ jobs:
           }
           JAVA
 
-           - name: Crystal 0.2.2 Mixin Hotfix
-        run: |
+        
           python3 << 'PYTHON'
           from pathlib import Path
           import json
